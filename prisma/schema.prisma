@@ -1,0 +1,400 @@
+// This is your Prisma schema file
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  OWNER
+  SERVICE_CENTER
+  ADMIN
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  RESCHEDULED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMATION
+  BOOKING_REMINDER
+  MAINTENANCE_REMINDER
+  PAYMENT_SUCCESS
+  REVIEW_REQUEST
+  GENERAL
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+  PAUSED
+}
+
+model User {
+  id          String   @id @default(uuid())
+  email       String   @unique
+  password    String
+  firstName   String
+  lastName    String
+  phone       String?
+  role        UserRole @default(OWNER)
+  isVerified  Boolean  @default(false)
+  avatar      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Owner specific fields
+  dateOfBirth DateTime?
+  address     String?
+  city        String?
+  state       String?
+  zipCode     String?
+  
+  // Service Center specific fields (when role = SERVICE_CENTER)
+  serviceCenter ServiceCenter?
+  
+  // Relationships
+  vehicles      Vehicle[]
+  bookings      Booking[]
+  reviews       Review[]
+  payments      Payment[]
+  notifications Notification[]
+  subscription  UserSubscription?
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model ServiceCenter {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  businessName  String
+  description   String?
+  address       String
+  city          String
+  state         String
+  zipCode       String
+  latitude      Float
+  longitude     Float
+  phone         String
+  email         String
+  website       String?
+  licenseNumber String?
+  isVerified    Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  rating        Float    @default(0.0)
+  reviewCount   Int      @default(0)
+  images        String[] // Array of image URLs
+  
+  // Business hours
+  mondayHours    String? // "09:00-17:00" or "closed"
+  tuesdayHours   String?
+  wednesdayHours String?
+  thursdayHours  String?
+  fridayHours    String?
+  saturdayHours  String?
+  sundayHours    String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  services            ServiceCenterService[]
+  bookings            Booking[]
+  reviews             Review[]
+  availability        Availability[]
+  maintenanceHistories MaintenanceHistory[]
+
+  @@map("service_centers")
+}
+
+model Service {
+  id          String  @id @default(uuid())
+  name        String
+  description String?
+  category    String  // e.g., "Maintenance", "Repair", "Inspection"
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  serviceCenters ServiceCenterService[]
+  bookings       BookingService[]
+
+  @@map("services")
+}
+
+model ServiceCenterService {
+  id              String   @id @default(uuid())
+  serviceCenterId String
+  serviceId       String
+  price           Decimal  @db.Decimal(10, 2)
+  estimatedTime   Int      // in minutes
+  isAvailable     Boolean  @default(true)
+  description     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  serviceCenter ServiceCenter @relation(fields: [serviceCenterId], references: [id], onDelete: Cascade)
+  service       Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceCenterId, serviceId])
+  @@map("service_center_services")
+}
+
+model Vehicle {
+  id           String   @id @default(uuid())
+  userId       String
+  make         String
+  model        String
+  year         Int
+  color        String?
+  licensePlate String?
+  vin          String?   @unique
+  mileage      Int?
+  images       String[] // Array of image URLs
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relationships
+  user                User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookings            Booking[]
+  maintenanceHistory  MaintenanceHistory[]
+
+  @@map("vehicles")
+}
+
+model Booking {
+  id              String        @id @default(uuid())
+  userId          String
+  serviceCenterId String
+  vehicleId       String
+  status          BookingStatus @default(PENDING)
+  scheduledDate   DateTime
+  scheduledTime   String        // e.g., "09:00"
+  estimatedDuration Int         // in minutes
+  totalAmount     Decimal       @db.Decimal(10, 2)
+  notes           String?
+  cancellationReason String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relationships
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceCenter ServiceCenter  @relation(fields: [serviceCenterId], references: [id], onDelete: Cascade)
+  vehicle       Vehicle        @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  services      BookingService[]
+  payments      Payment[]
+  review        Review?
+
+  @@map("bookings")
+}
+
+model BookingService {
+  id        String   @id @default(uuid())
+  bookingId String
+  serviceId String
+  price     Decimal  @db.Decimal(10, 2)
+  createdAt DateTime @default(now())
+
+  // Relationships
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@map("booking_services")
+}
+
+model SubscriptionPlan {
+  id           String  @id @default(uuid())
+  name         String  @unique
+  description  String?
+  price        Decimal @db.Decimal(10, 2)
+  billingCycle String  // "monthly", "yearly"
+  features     Json    // JSON array of features
+  isActive     Boolean @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relationships
+  subscriptions UserSubscription[]
+
+  @@map("subscription_plans")
+}
+
+model UserSubscription {
+  id                String             @id @default(uuid())
+  userId            String             @unique
+  subscriptionPlanId String
+  status            SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  // Relationships
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionPlan SubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id])
+  payments         Payment[]
+
+  @@map("user_subscriptions")
+}
+
+model Payment {
+  id                   String        @id @default(uuid())
+  userId               String
+  amount               Decimal       @db.Decimal(10, 2)
+  currency             String        @default("USD")
+  status               PaymentStatus @default(PENDING)
+  paymentMethod        String        // "card", "paypal", etc.
+  transactionId        String?       @unique
+  description          String?
+  
+  // Related entities
+  bookingId            String?
+  userSubscriptionId   String?
+  
+  // Payment metadata
+  stripePaymentIntentId String?
+  receiptUrl           String?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  booking          Booking?          @relation(fields: [bookingId], references: [id])
+  userSubscription UserSubscription? @relation(fields: [userSubscriptionId], references: [id])
+
+  @@map("payments")
+}
+
+model Review {
+  id              String   @id @default(uuid())
+  userId          String
+  serviceCenterId String
+  bookingId       String   @unique
+  rating          Int      // 1-5
+  comment         String?
+  isModerated     Boolean  @default(false)
+  isApproved      Boolean  @default(true)
+  moderatorNotes  String?
+  images          String[] // Array of image URLs
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relationships
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceCenter ServiceCenter @relation(fields: [serviceCenterId], references: [id], onDelete: Cascade)
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
+
+model Notification {
+  id          String           @id @default(uuid())
+  userId      String
+  type        NotificationType
+  title       String
+  message     String
+  isRead      Boolean          @default(false)
+  isEmailSent Boolean          @default(false)
+  metadata    Json?            // Additional data like booking ID, etc.
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model Availability {
+  id              String    @id @default(uuid())
+  serviceCenterId String
+  date            DateTime  @db.Date
+  timeSlots       String[]  // Array of available time slots ["09:00", "10:00", "11:00"]
+  isBlocked       Boolean   @default(false)
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relationships
+  serviceCenter ServiceCenter @relation(fields: [serviceCenterId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceCenterId, date])
+  @@map("availability")
+}
+
+model MaintenanceHistory {
+  id              String    @id @default(uuid())
+  vehicleId       String
+  serviceCenterId String
+  serviceType     String
+  description     String
+  mileage         Int?
+  cost            Decimal   @db.Decimal(10, 2)
+  serviceDate     DateTime
+  nextServiceDue  DateTime?
+  notes           String?
+  images          String[]  // Array of image URLs
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relationships
+  vehicle       Vehicle       @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  serviceCenter ServiceCenter @relation(fields: [serviceCenterId], references: [id], onDelete: Cascade)
+
+  @@map("maintenance_history")
+}
+
+model File {
+  id          String   @id @default(uuid())
+  filename    String
+  originalName String
+  mimeType    String
+  size        Int
+  path        String
+  entityType  String   // "user", "vehicle", "service_center", "review"
+  entityId    String
+  createdAt   DateTime @default(now())
+
+  @@map("files")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  action      String   // "CREATE", "UPDATE", "DELETE"
+  entityType  String   // "booking", "payment", "user", etc.
+  entityId    String
+  oldValues   Json?
+  newValues   Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  // Relationships
+  user User? @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
